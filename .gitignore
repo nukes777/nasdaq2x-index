@@ -1,0 +1,7 @@
+# 로컬 미리보기(데이터가 통째로 들어간 파일)와 임시 파일
+preview.html
+__pycache__/
+*.pyc
+docs/data/*.tmp
+.venv/
+shots/

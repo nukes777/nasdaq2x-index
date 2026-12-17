@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>나스닥 2배 투자 대시보드</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="top-l">
+      <h1>나스닥 2배 투자 대시보드</h1>
+      <p class="stamp" id="stamp">데이터를 불러오는 중…</p>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn primary" id="btn-refresh"><span class="ico" aria-hidden="true">↻</span>새로고침</button>
+      <button type="button" class="btn" id="btn-gh" aria-haspopup="dialog">설정</button>
+    </div>
+  </header>
+  <p class="rstatus" id="rstatus" role="status" aria-live="polite"></p>
+  <div class="warnbar" id="warnbar" role="status"></div>
+
+  <!-- 1. 오늘 할 일 -->
+  <section class="card hero" aria-labelledby="hero-title">
+    <h2 id="hero-title" class="muted small" style="font-weight:600">오늘 할 일</h2>
+    <div style="margin-top:8px"><span class="pill" id="pill"><span class="dot"></span><span id="pill-text">-</span></span></div>
+    <p class="headline" id="headline">-</p>
+    <p class="sub" id="sub"></p>
+    <ul class="todo" id="todo"></ul>
+    <div class="money empty" id="money"></div>
+    <div class="spent" id="spent" hidden>
+      <h3 style="color:var(--ink)">이번 하락에서 이미 발동된 단계</h3>
+      <ul class="spent-list" id="spent-list"></ul>
+      <p class="spent-note" id="spent-note"></p>
+    </div>
+    <div class="reasons" id="reasons"></div>
+  </section>
+
+  <!-- 2. 지표 -->
+  <div class="grid">
+    <section class="card" aria-labelledby="ci-title">
+      <div class="card-head"><h2 id="ci-title">준수지수 <span class="muted small">(근사)</span></h2><span class="muted small" id="ci-date"></span></div>
+      <div><span class="stat" id="ci-val">-</span><span class="zone-tag" id="ci-zone"></span></div>
+      <p class="small muted" style="margin-top:4px">50%가 적정. 낮을수록 과열, 높을수록 저평가</p>
+      <div class="zbar" id="zbar" role="img"></div>
+      <dl class="kv" id="ci-kv"></dl>
+      <div class="trend" id="ci-trend"></div>
+    </section>
+
+    <section class="card" aria-labelledby="pond-title">
+      <div class="card-head"><h2 id="pond-title">웅덩이 단계 <span class="muted small">(나스닥100)</span></h2><span class="muted small" id="pond-date"></span></div>
+      <div><span class="stat" id="pond-val">-</span><span class="zone-tag" id="pond-tag"></span></div>
+      <ul class="stages" id="stages"></ul>
+    </section>
+
+    <section class="card" aria-labelledby="fx-title">
+      <div class="card-head"><h2 id="fx-title">환율 · ETF 나누기</h2><span class="muted small" id="fx-date"></span></div>
+      <div><span class="stat" id="fx-val">-</span><span class="zone-tag" id="fx-chg"></span></div>
+      <div class="meter" id="fx-meter" role="img"></div>
+      <div class="meter-labels" id="fx-meter-labels"></div>
+      <h3 style="margin-top:16px">살 때 비율</h3>
+      <div class="split" id="split" role="img"></div>
+      <div class="legend" id="split-legend"></div>
+      <p class="note" id="split-why"></p>
+      <dl class="kv" id="fx-kv"></dl>
+    </section>
+  </div>
+
+  <!-- 3. 차트 -->
+  <section class="card chart-card" aria-labelledby="chart-title">
+    <div class="card-head"><h2 id="chart-title">나스닥100 최근 6개월</h2><span class="muted small">숫자는 매수 신호가 켜진 날 (단계)</span></div>
+    <div class="legend" id="chart-legend" style="margin-bottom:6px"></div>
+    <div class="chart" id="chart"></div>
+    <details class="table-view"><summary>표로 보기</summary><div class="tbl-wrap" id="chart-table"></div></details>
+  </section>
+
+  <!-- 4. 내 계좌 -->
+  <section class="card acct" aria-labelledby="acct-title">
+    <div class="card-head"><h2 id="acct-title">내 계좌</h2><span class="muted small" id="acct-save">이 브라우저에만 저장되고, 어디에도 전송되지 않습니다</span></div>
+    <div class="inputs">
+      <label>대기 현금 (웅덩이용)<span class="in"><input id="in-cash" inputmode="numeric" autocomplete="off" placeholder="0"><span class="u">원</span></span></label>
+      <label>TIGER 보유 수량<span class="in"><input id="in-tiger" inputmode="numeric" autocomplete="off" placeholder="0"><span class="u">주</span></span></label>
+      <label>KODEX(H) 보유 수량<span class="in"><input id="in-kodex" inputmode="numeric" autocomplete="off" placeholder="0"><span class="u">주</span></span></label>
+    </div>
+    <div class="acct-out" id="acct-out"></div>
+  </section>
+
+  <!-- 5. 판단 기준 -->
+  <details class="card rules" id="rules">
+    <summary><h2>투자 판단 기준</h2></summary>
+    <div class="rule">
+      <h3>① 준수지수 7구간 <span class="muted small">(준수성가 공개 영상의 공식 구간)</span></h3>
+      <div class="tbl-wrap"><table id="t-ci"><thead><tr><th>구간</th><th>준수지수</th><th>지금 나스닥 종합</th><th>뜻 · 과거 예 (근사치 기준)</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="rule">
+      <h3>② 구간별로 할 일 <span class="muted small">(1~4차는 웅덩이 단계 · 지금 구간은 회색 줄)</span></h3>
+      <div class="tbl-wrap"><table class="mx" id="t-mx"><thead><tr><th>구간</th><th>월 적립금</th><th>1차</th><th>2차</th><th>3차</th><th>4차</th><th>그 밖에</th></tr></thead><tbody></tbody></table></div>
+      <p class="small muted" style="margin:6px 0 0">1·2차는 대기 현금 대비, 3·4차는 그때 남은 대기 현금 대비 비율입니다. 이 표는 준수성가의 공식 기준이 아니라 이 대시보드의 제안이며 설정에서 바꿀 수 있습니다.</p>
+    </div>
+    <div class="rule">
+      <h3>③ 웅덩이: 언제 살지 <span class="muted small">(나스닥100 종가 기준)</span></h3>
+      <div class="tbl-wrap"><table id="t-pond"><thead><tr><th>단계</th><th>신호</th><th>나눠 사기</th><th>다시 켜지는 조건</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="rule">
+      <h3>④ 무엇을 살지: TIGER와 KODEX(H)</h3>
+      <ul id="t-etf" style="margin:0;padding-left:18px;display:grid;gap:4px;font-size:14px"></ul>
+    </div>
+    <div class="rule">
+      <h3>⑤ 기본 원칙</h3>
+      <ul style="margin:0;padding-left:18px;display:grid;gap:4px;font-size:14px">
+        <li>기본은 팔지 않고 보유합니다. 초고위험 구간에서만 2배 ETF 비중을 점검합니다(선택).</li>
+        <li>준수지수는 "오늘 사야 할까, 팔아야 할까"가 아니라 "오늘 움직일 이유가 있는가"를 묻는 도구입니다(준수성가).</li>
+        <li>신호는 미국 장 마감 값으로 판단하고, 다음 한국 장에서 지정가로 삽니다.</li>
+        <li>지표는 미국 지수로만 계산합니다. 국내 ETF 차트에는 환율이 섞여 신호가 틀어집니다.</li>
+        <li>레버리지 ETF는 크게 빠질 수 있습니다(2000년대 초 2배 나스닥 시뮬레이션 −98%). 총자산 중 감당할 비중만 넣으세요.</li>
+      </ul>
+    </div>
+  </details>
+
+  <footer id="foot"></footer>
+</div>
+
+<!-- 새로고침 설정 -->
+<dialog id="gh-dlg" aria-labelledby="gh-title">
+  <form id="gh-form">
+    <h2 id="gh-title">새로고침 설정</h2>
+    <p>지표는 평일 하루 두 번(07:17, 16:47 KST) 자동으로 다시 계산됩니다. 토큰 없이 새로고침을 누르면 가장 최근 계산 결과를 불러오고, GitHub 토큰을 한 번 넣어 두면 누를 때마다 그 자리에서 다시 계산합니다(1~3분).</p>
+    <ol class="steps">
+      <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub 토큰 만들기</a>를 엽니다. 만료일(Expiration)은 짧게 정하세요.</li>
+      <li>Repository access: <b>Only select repositories</b> → <b id="gh-repo-name">이 저장소</b></li>
+      <li>Permissions → Repository permissions → <b>Actions: Read and write</b> (다른 권한은 필요 없음)</li>
+      <li>만든 토큰(github_pat_…)을 아래에 붙여 넣고 저장</li>
+    </ol>
+    <label class="tok">토큰<input id="gh-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></label>
+    <p class="small muted">토큰은 이 브라우저에만 저장되고 GitHub 말고는 어디에도 보내지 않습니다. 공용 PC에는 넣지 마세요. 토큰이 없어도 <a id="gh-run-link" href="https://github.com" target="_blank" rel="noopener">GitHub Actions</a>에서 Run workflow를 누르면 다시 계산됩니다.</p>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="gh-clear">토큰 지우기</button>
+      <span class="sp"></span>
+      <button type="button" class="btn" id="gh-cancel">닫기</button>
+      <button type="submit" class="btn primary">저장</button>
+    </div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

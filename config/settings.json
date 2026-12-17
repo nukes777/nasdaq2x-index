@@ -1,0 +1,43 @@
+{
+  "repo": "nukes777/nasdaq2x-index",
+  "ci": {
+    "index": "^IXIC",
+    "origin": "1971-02-05",
+    "m_daily": 0.0003697,
+    "s_daily": 0.0086791,
+    "auto_calibrate": true,
+    "calibrate_since": "2023-06-01",
+    "calibrate_min_points": 8,
+    "calibrate_max_shift_pp": 1.5,
+    "zones": [25, 37.5, 45, 55, 62.5, 75],
+    "zone_names": ["초고위험", "지나친 고평가", "약간의 고평가", "확률상 적정", "약간의 저평가", "지나친 저평가", "초저평가"]
+  },
+  "pond": {
+    "index": "^NDX",
+    "ma": [20, 60, 120],
+    "rsi_period": 14,
+    "rsi_buy": 35,
+    "rsi_rearm": 50,
+    "rearm_pct": 2.0,
+    "days": {"1": 2, "2": 3, "3": 5, "4": 1}
+  },
+  "plan": [
+    {"zone": "초고위험", "dca": "hold", "stages": {"1": 0, "2": 0, "3": 0, "4": 0}, "deploy": 0, "review_holdings": true},
+    {"zone": "지나친 고평가", "dca": "hold", "stages": {"1": 0.05, "2": 0.25, "3": 0.5, "4": 0.5}, "deploy": 0},
+    {"zone": "약간의 고평가", "dca": "half", "stages": {"1": 0.1, "2": 0.5, "3": 0.5, "4": 1.0}, "deploy": 0},
+    {"zone": "확률상 적정", "dca": "buy", "stages": {"1": 0.1, "2": 0.5, "3": 0.5, "4": 1.0}, "deploy": 0},
+    {"zone": "약간의 저평가", "dca": "buy", "stages": {"1": 0.1, "2": 0.5, "3": 1.0, "4": 1.0}, "deploy": 0},
+    {"zone": "지나친 저평가", "dca": "buy", "stages": {"1": 0.2, "2": 1.0, "3": 1.0, "4": 1.0}, "deploy": 0.25},
+    {"zone": "초저평가", "dca": "buy", "stages": {"1": 1.0, "2": 1.0, "3": 1.0, "4": 1.0}, "deploy": 1.0}
+  ],
+  "fx": {
+    "base_tiger": 50,
+    "tilt_when_high": 25,
+    "tilt_when_low": 75,
+    "z": 2.0,
+    "pct_high": 90,
+    "pct_low": 10,
+    "band": [40, 60],
+    "hedge_weeks": 26
+  }
+}
