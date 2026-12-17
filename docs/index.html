@@ -16,8 +16,7 @@
       <p class="stamp" id="stamp">데이터를 불러오는 중…</p>
     </div>
     <div class="actions">
-      <button type="button" class="btn primary" id="btn-refresh"><span class="ico" aria-hidden="true">↻</span>새로고침</button>
-      <button type="button" class="btn" id="btn-gh" aria-haspopup="dialog">설정</button>
+      <button type="button" class="btn primary" id="btn-refresh" title="가장 최근 계산 결과를 불러옵니다"><span class="ico" aria-hidden="true">↻</span>새로고침</button>
     </div>
   </header>
   <p class="rstatus" id="rstatus" role="status" aria-live="polite"></p>
@@ -122,28 +121,6 @@
 
   <footer id="foot"></footer>
 </div>
-
-<!-- 새로고침 설정 -->
-<dialog id="gh-dlg" aria-labelledby="gh-title">
-  <form id="gh-form">
-    <h2 id="gh-title">새로고침 설정</h2>
-    <p>지표는 평일 하루 두 번(07:17, 16:47 KST) 자동으로 다시 계산됩니다. 토큰 없이 새로고침을 누르면 가장 최근 계산 결과를 불러오고, GitHub 토큰을 한 번 넣어 두면 누를 때마다 그 자리에서 다시 계산합니다(1~3분).</p>
-    <ol class="steps">
-      <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub 토큰 만들기</a>를 엽니다. 만료일(Expiration)은 짧게 정하세요.</li>
-      <li>Repository access: <b>Only select repositories</b> → <b id="gh-repo-name">이 저장소</b></li>
-      <li>Permissions → Repository permissions → <b>Actions: Read and write</b> (다른 권한은 필요 없음)</li>
-      <li>만든 토큰(github_pat_…)을 아래에 붙여 넣고 저장</li>
-    </ol>
-    <label class="tok">토큰<input id="gh-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></label>
-    <p class="small muted">토큰은 이 브라우저에만 저장되고 GitHub 말고는 어디에도 보내지 않습니다. 공용 PC에는 넣지 마세요. 토큰이 없어도 <a id="gh-run-link" href="https://github.com" target="_blank" rel="noopener">GitHub Actions</a>에서 Run workflow를 누르면 다시 계산됩니다.</p>
-    <div class="dlg-actions">
-      <button type="button" class="btn" id="gh-clear">토큰 지우기</button>
-      <span class="sp"></span>
-      <button type="button" class="btn" id="gh-cancel">닫기</button>
-      <button type="submit" class="btn primary">저장</button>
-    </div>
-  </form>
-</dialog>
 <script src="app.js"></script>
 </body>
 </html>

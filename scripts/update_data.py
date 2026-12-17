@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """나스닥 2배 투자 대시보드 - 데이터 수집과 지표 계산.
 
-GitHub Actions에서 하루 두 번 실행되어 docs/data/latest.json 을 만든다.
+GitHub Actions에서 평일 하루 7번 실행되어 docs/data/latest.json 을 만든다.
 API 키가 필요 없는 무료 소스만 쓴다 (Yahoo Finance 차트 API, FRED CSV).
 
 판단 규칙의 숫자는 config/settings.json 에서 바꾼다.
@@ -23,6 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETTINGS = os.path.join(ROOT, "config", "settings.json")
 OFFICIAL = os.path.join(ROOT, "config", "ci_official.json")
 OUT = os.path.join(ROOT, "docs", "data", "latest.json")
+WORKFLOW = os.path.join(ROOT, ".github", "workflows", "update-data.yml")
 
 # 브라우저인 척하지 않고 이 프로그램 이름을 그대로 밝힌다 (Yahoo는 크롬 흉내 요청에 429를 돌려준다).
 UA = {"User-Agent": "nasdaq-dashboard/1.0"}
@@ -44,11 +45,11 @@ ETFS = {
 
 
 # ----------------------------------------------------------------------------- fetch
-def _get(url, params=None, tries=3):
+def _get(url, params=None, tries=3, timeout=40):
     last = None
     for i in range(tries):
         try:
-            r = requests.get(url, params=params, headers=UA, timeout=40)
+            r = requests.get(url, params=params, headers=UA, timeout=timeout)
             if r.status_code == 200:
                 return r
             last = f"HTTP {r.status_code}"
@@ -96,11 +97,13 @@ def yahoo(symbol, rng):
     return df
 
 
-def fred(series):
+def fred(series, quick=False):
+    # FRED는 GitHub 서버의 자동 요청에 응답하지 않을 때가 많다 → 짧게 시도하고 넘어간다
     if OFFLINE:
         df = pd.read_csv(os.path.join(OFFLINE, f"fred_{series}.csv"))
     else:
-        r = _get("https://fred.stlouisfed.org/graph/fredgraph.csv", {"id": series})
+        r = _get("https://fred.stlouisfed.org/graph/fredgraph.csv", {"id": series},
+                 tries=1 if quick else 2, timeout=15 if quick else 25)
         df = pd.read_csv(io.StringIO(r.text))
     df.columns = ["date", "v"]
     df["date"] = pd.to_datetime(df["date"])
@@ -431,6 +434,26 @@ def decide(ci, zi, pond, fx, plan, pond_cfg, names):
             "review_holdings": bool(P.get("review_holdings")), "split": fx["split"], "reasons": reasons}
 
 
+def previous_carry(max_days=60):
+    """금리를 못 받았을 때: 지난 계산의 헤지 비용을 그대로 쓴다 (금리 날짜가 너무 오래됐으면 버린다)."""
+    try:
+        c = json.load(open(OUT, encoding="utf-8"))["fx"]["carry"]
+        if c and (dt.date.today() - dt.date.fromisoformat(c["us_date"])).days <= max_days:
+            return c
+    except Exception:
+        pass
+    return None
+
+
+def schedule_utc():
+    """워크플로 파일의 예약 실행(cron, UTC)을 그대로 읽어 화면에 '다음 자동 계산' 시각을 보여 준다."""
+    try:
+        import re
+        return re.findall(r'^\s*-\s*cron:\s*"([^"]+)"', open(WORKFLOW, encoding="utf-8").read(), re.M)
+    except OSError:
+        return []
+
+
 def next_kr_day(us_date):
     d = pd.Timestamp(us_date) + pd.Timedelta(days=1)
     while d.weekday() >= 5:
@@ -452,12 +475,14 @@ def main():
         ndx = fred("NASDAQ100").to_frame("close")
         ndx_src = "FRED NASDAQ100"
     fx, fx_src = close_series("KRW=X", "5y", "DEXKOUS")
+    rates_ok = True
     try:
-        dff = fred("DFF")
-        krc = fred("IRSTCI01KRM156N")
-    except Exception as e:
-        warn("금리 데이터(FRED)를 받지 못했습니다. 환헤지 비용 표시가 빠집니다.", e)
+        dff = fred("DFF", quick=True)
+        krc = fred("IRSTCI01KRM156N", quick=True)
+    except Exception as e:  # 헤지 비용은 참고용이라 화면 경고 없이 지난 값을 쓴다
+        print(f"[detail] 금리 데이터(FRED)를 받지 못함 → 지난 값 사용 <- {e!r}"[:600], file=sys.stderr)
         dff = krc = pd.Series(dtype=float)
+        rates_ok = False
 
     ci = ci_model(ix, S["ci"], official)
     names = S["ci"]["zone_names"]
@@ -466,6 +491,8 @@ def main():
     ci["nav"] = zone_nav(ci, S["ci"]["zones"], names)
     pond = pond_engine(ndx, S["pond"])
     fxo = fx_engine(fx, ndx["close"], S["fx"], dff, krc)
+    if not rates_ok and fxo["carry"] is None:
+        fxo["carry"] = previous_carry()
     etf = etf_prices()
     dec = decide(ci, zi, pond, fxo, S["plan"], S["pond"], names)
 
@@ -484,6 +511,7 @@ def main():
         "generated_kst": now.astimezone(KST).strftime("%Y-%m-%d %H:%M"),
         "us_date": us_date,
         "trade_date_kr": d2s(next_kr_day(us_date)),
+        "schedule_utc": schedule_utc(),
         "decision": dec, "ci": ci, "pond": pond, "fx": fxo, "etf": etf,
         "criteria": {"ci_zones": S["ci"]["zones"], "ci_zone_names": names, "plan": S["plan"], "pond": S["pond"], "fx": S["fx"]},
         "sources": {"ci": ix_src + " ^IXIC", "pond": ndx_src + " ^NDX", "fx": fx_src + " USD/KRW",

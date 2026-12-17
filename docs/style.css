@@ -93,18 +93,6 @@ p { margin: 0; }
 .rstatus.warn::before, .rstatus.err::before { content: "⚠ "; }
 .rstatus.err { color: var(--ink); }
 .rstatus a { color: var(--accent-ink); }
-dialog { border: 0; border-radius: 14px; padding: 20px 20px 16px; max-width: min(520px, calc(100vw - 24px)); background: var(--surface); color: var(--ink);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25); }
-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
-dialog h2 { font-size: 18px; margin: 0 0 8px; }
-dialog p { margin: 0 0 10px; font-size: 14px; }
-dialog a { color: var(--accent-ink); }
-dialog .steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; }
-dialog .tok { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); margin-bottom: 10px; }
-dialog .tok input { font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 10px; border: 0; background: var(--wash); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ring); }
-dialog .tok input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
-.dlg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.dlg-actions .sp { flex: 1; }
 .stamp { font-size: 13px; color: var(--ink-2); }
 .stamp b { color: var(--ink); font-weight: 600; }
 .warnbar { display: none; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--wash); font-size: 13px; }

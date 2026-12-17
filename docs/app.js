@@ -82,7 +82,9 @@
   // ---------------------------------------------------------------- 상단
   function renderStamp(d) {
     const s = clear($("stamp"));
-    s.append("기준 ", el("b", null, "미국 " + mdw(d.us_date) + " 종가"), " → 한국 " + mdw(d.trade_date_kr) + " 장 · 갱신 " + d.generated_kst.slice(5).replace("-", "/") + " KST");
+    s.append("기준 ", el("b", null, "미국 " + mdw(d.us_date) + " 종가"), " → 한국 " + mdw(d.trade_date_kr) + " 장 · 계산 " + d.generated_kst.slice(5).replace("-", "/"));
+    const nx = nextRun(d);
+    if (nx) s.append(" · 다음 계산 " + kstLabel(nx));
     const w = [...(d.warnings || [])];
     const age = (Date.now() - new Date(d.us_date + "T21:00:00Z").getTime()) / 86400000;
     if (age > 4.5) w.unshift(`데이터가 ${Math.floor(age)}일 전 값입니다. 자동 갱신이 멈췄는지 확인하세요.`);
@@ -301,7 +303,9 @@
     add("환율 위치", `1년 하위 ${f.pct_1y}% · 3년 하위 ${f.pct_3y}%`);
     const hb = el("span", { class: "badge" + (f.hedge.state === "broken" ? " bad" : "") }, f.hedge.label);
     add("자연 헤지", hb);
-    if (f.carry) add("헤지 비용", f.carry.kodex_vs_tiger_pp < 0 ? `KODEX(H)가 연 약 ${Math.abs(f.carry.kodex_vs_tiger_pp).toFixed(1)}%p 불리` : `KODEX(H)가 연 약 ${f.carry.kodex_vs_tiger_pp.toFixed(1)}%p 유리`);
+    const carryAge = f.carry ? (Date.now() - new Date(f.carry.us_date + "T00:00:00").getTime()) / 86400000 : Infinity;
+    if (carryAge <= 60) add("헤지 비용", (f.carry.kodex_vs_tiger_pp < 0 ? `KODEX(H)가 연 약 ${Math.abs(f.carry.kodex_vs_tiger_pp).toFixed(1)}%p 불리` : `KODEX(H)가 연 약 ${f.carry.kodex_vs_tiger_pp.toFixed(1)}%p 유리`) +
+      ` (금리 ${md(f.carry.us_date)} 기준)`);
     const e = d.etf;
     const px = (x) => x.price ? `${nf0.format(x.price)}원 (${pct(x.chg_pct, 2)})` : "-";
     add("TIGER", px(e.tiger));
@@ -560,7 +564,7 @@
       (cal.n_used ? `2023년 6월 이후 공식값 ${cal.n_used}개 기준 평균 오차 ${cal.mean_abs_err}%p, 최대 ${cal.max_abs_err}%p.` : "")));
     f.append(el("p", null, "7구간 경계와 이름은 준수성가 공개 영상 기준입니다. 구간별로 할 일(매수 비율 등)은 이 대시보드의 제안입니다."));
     f.append(el("p", null, "웅덩이 규칙: 공개된 2차 자료를 바탕으로 한 해석입니다. 원 저자의 세부 기준과 다를 수 있습니다."));
-    f.append(el("p", null, `자료: ${d.sources.ci}, ${d.sources.pond}, ${d.sources.fx}, ${d.sources.rates}, ${d.sources.etf}. 미국 장 마감 뒤와 한국 장 마감 뒤 하루 두 번 갱신합니다.`));
+    f.append(el("p", null, `자료: ${d.sources.ci}, ${d.sources.pond}, ${d.sources.fx}, ${d.sources.rates}, ${d.sources.etf}. 평일 하루 7번(미국·한국 장 마감 뒤와 환율) 자동으로 계산합니다.`));
     f.append(el("p", null, "투자 권유가 아니며, 판단과 책임은 본인에게 있습니다."));
   }
 
@@ -575,127 +579,193 @@
   function remember(d) { try { localStorage.setItem("nd2x.cache", JSON.stringify(d)); } catch (e) { /* 저장 공간 없음: 무시 */ } }
   function cached() { try { return JSON.parse(localStorage.getItem("nd2x.cache") || "null"); } catch (e) { return null; } }
 
-  // ---------------------------------------------------------------- 새로고침
-  // 토큰이 없으면: 가장 최근 계산 결과(data/latest.json)를 다시 불러온다.
-  // 토큰이 있으면: GitHub Actions에서 계산을 다시 돌리고, 끝나면 새 결과로 화면을 다시 그린다.
+  // ---------------------------------------------------------------- 자동 계산 일정 (워크플로의 cron, UTC)
+  function cronSet(f, lo, hi) {
+    const out = new Set();
+    for (const part of String(f).split(",")) {
+      const [rng, st] = part.split("/"), step = st ? +st : 1;
+      let a = lo, b = hi;
+      if (rng !== "*") { const [x, y] = rng.split("-"); a = +x; b = y !== undefined ? +y : (st ? hi : +x); }
+      for (let v = a; v <= b; v += step) out.add(v === 7 && hi === 7 ? 0 : v);
+    }
+    return out;
+  }
+  function parseCron(e) {
+    const f = String(e).trim().split(/\s+/);
+    if (f.length !== 5) return null;
+    return { mi: cronSet(f[0], 0, 59), ho: cronSet(f[1], 0, 23), dom: f[2] === "*" ? null : cronSet(f[2], 1, 31),
+      mon: f[3] === "*" ? null : cronSet(f[3], 1, 12), dow: f[4] === "*" ? null : cronSet(f[4], 0, 7) };
+  }
+  const cronHit = (c, t) => c.mi.has(t.getUTCMinutes()) && c.ho.has(t.getUTCHours()) && (!c.dom || c.dom.has(t.getUTCDate())) &&
+    (!c.mon || c.mon.has(t.getUTCMonth() + 1)) && (!c.dow || c.dow.has(t.getUTCDay()));
+  // dir = +1: 지금 뒤 첫 예약 시각, -1: 지금 앞 마지막 예약 시각 (최대 8일 안에서)
+  function cronScan(list, from, dir) {
+    const cs = (list || []).map(parseCron).filter(Boolean);
+    if (!cs.length) return null;
+    let t = Math.floor(from.getTime() / 60000) * 60000 + (dir > 0 ? 60000 : 0);
+    for (let i = 0; i < 8 * 1440; i++, t += dir * 60000) { const d = new Date(t); if (cs.some((c) => cronHit(c, d))) return d; }
+    return null;
+  }
+  // 한국 시간 표시: 오늘이면 "09:35", 아니면 "12/18 05:35"
+  function kstLabel(t) {
+    const k = new Date(t.getTime() + 9 * 3600000), n = new Date(Date.now() + 9 * 3600000);
+    const hm = String(k.getUTCHours()).padStart(2, "0") + ":" + String(k.getUTCMinutes()).padStart(2, "0");
+    return k.toISOString().slice(0, 10) === n.toISOString().slice(0, 10) ? hm : (k.getUTCMonth() + 1) + "/" + k.getUTCDate() + " " + hm;
+  }
+  const nextRun = (d) => cronScan(d && d.schedule_utc, new Date(), +1);
+  const prevRun = (d) => cronScan(d && d.schedule_utc, new Date(), -1);
+
+  // ---------------------------------------------------------------- 새로고침 (토큰 없음)
+  // 계산은 GitHub Actions가 평일 하루 7번 자동으로 하고(장 마감 값이 바뀌는 때에 맞춤), 결과를 이 페이지에 배포한다.
+  // 새로고침은 방금 배포된 최신 결과를 바로 불러오고, GitHub에서 계산 중이면 끝날 때까지 지켜보다가 화면을 바꾼다.
+  // 시세 사이트(Yahoo)는 다른 사이트의 브라우저 요청을 막기 때문에, 페이지가 직접 시세를 받아 계산할 수는 없다.
   const GH = "https://api.github.com";
   const WF = "update-data.yml";
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const tokenGet = () => store.get("nd2x.gh", {}).token || "";
   function repoOf(d) {
     if (d && d.repo) return d.repo;
     const m = location.hostname.match(/^([^.]+)\.github\.io$/i), seg = location.pathname.split("/").filter(Boolean)[0];
     return m && seg ? m[1] + "/" + seg : null;
   }
-  function status(text, kind, link) {
+  const actionsUrl = (repo) => `https://github.com/${repo}/actions/workflows/${WF}`;
+  // links: [{text, href, onClick}]
+  function status(text, kind, links) {
     const s = clear($("rstatus"));
     s.className = "rstatus" + (kind ? " " + kind : "");
     if (!text) return;
     s.append(text);
-    if (link) s.append(" ", el("a", { href: link.href, target: "_blank", rel: "noopener" }, link.text));
-  }
-  async function gh(path, opt = {}) {
-    return fetch(GH + path, { ...opt, cache: "no-store", headers: {
-      Accept: "application/vnd.github+json", Authorization: "Bearer " + tokenGet(), ...(opt.headers || {}) } });
+    for (const l of links || []) {
+      const a = el("a", { href: l.href || "#", target: l.href ? "_blank" : null, rel: l.href ? "noopener" : null }, l.text);
+      if (l.onClick) a.addEventListener("click", (ev) => { if (!l.href) ev.preventDefault(); l.onClick(); });
+      s.append(" ", a);
+    }
   }
   async function fromPages() {
     const r = await fetch("data/latest.json?t=" + Date.now(), { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     return r.json();
   }
-  async function fromRepo(repo) {
-    const r = await gh(`/repos/${repo}/contents/docs/data/latest.json?ref=main`, { headers: { Accept: "application/vnd.github.raw+json" } });
-    if (!r.ok) throw new Error("HTTP " + r.status);
+  // 공개 저장소라 토큰 없이 읽을 수 있다 (IP당 시간당 60회 한도 → 꼭 필요할 때만 부른다)
+  async function ghPublic(path) {
+    const r = await fetch(GH + path, { cache: "no-store", headers: { Accept: "application/vnd.github+json" } });
+    if (!r.ok) throw new Error("GitHub HTTP " + r.status);
     return r.json();
   }
+  const recentRuns = async (repo) => ((await ghPublic(`/repos/${repo}/actions/workflows/${WF}/runs?per_page=5`)).workflow_runs || []);
   function apply(nd) {
     if (newer(nd, D)) { remember(nd); renderAll(nd); return true; }
     return false;
   }
   const when = (d) => d.generated_kst.slice(5).replace("-", "/");
-  let busy = false;
+  let busy = false, lastCheck = Date.now();
+  function setBusy(b) {
+    busy = b;
+    const btn = $("btn-refresh");
+    btn.disabled = b; btn.classList.toggle("spin", b);
+  }
+  const nowLink = (repo) => repo ? [{ text: "GitHub에서 지금 계산", href: actionsUrl(repo), onClick: () => watchForNew(repo) }] : [];
+
+  // 지금 화면 데이터가 최신인지 한 줄로 알려 준다
+  function summary(changed) {
+    const repo = repoOf(D), prev = prevRun(D), next = nextRun(D), gen = new Date(D.generated_utc);
+    const base = `(미국 ${mdw(D.us_date)} 종가 · 계산 ${when(D)})`;
+    if (prev && gen < prev) {
+      const late = (Date.now() - prev.getTime()) / 60000;
+      if (late > 45) return status(`예정된 ${kstLabel(prev)} 자동 계산이 아직 반영되지 않았습니다 ${base}. GitHub 지연이나 데이터 수집 실패일 수 있습니다.`, "warn",
+        repo ? [{ text: "실행 기록 보기", href: actionsUrl(repo) }, ...nowLink(repo)] : []);
+      return status(`${changed ? "새 계산 결과로 바꿨습니다" : "지금 나와 있는 가장 최근 결과입니다"} ${base}. ${kstLabel(prev)} 자동 계산이 곧 반영됩니다(GitHub 사정으로 늦을 수 있음).`, "ok", nowLink(repo));
+    }
+    status(`${changed ? "새 계산 결과로 바꿨습니다" : "최신 결과입니다"} ${base}.` + (next ? ` 다음 자동 계산 ${kstLabel(next)}쯤.` : ""), "ok", nowLink(repo));
+  }
+
+  // GitHub에서 돌고 있는 계산이 끝날 때까지 지켜보다가 새 결과를 불러온다
+  async function watchRun(repo, run) {
+    const t0 = Date.now(), before = D.generated_utc, sec = () => Math.round((Date.now() - t0) / 1000);
+    let apiOk = true;
+    while (Date.now() - t0 < 8 * 60000) {
+      if (apiOk && run.status === "completed") break;
+      status((!apiOk || run.status === "in_progress" ? "GitHub에서 최신 데이터로 계산하는 중" : "GitHub 계산 순서를 기다리는 중") +
+        `… ${sec()}초. 끝나면 자동으로 바뀝니다(보통 1~3분).`, null, [{ text: "진행 상황", href: run.html_url }]);
+      await sleep(10000);
+      if (apiOk) { try { run = await ghPublic(`/repos/${repo}/actions/runs/${run.id}`); } catch (e) { apiOk = false; } }
+      if (!apiOk) { try { if (apply(await fromPages())) break; } catch (e) { /* 다음에 다시 */ } }   // 한도 초과 등: 결과 파일만 확인
+    }
+    // 배포 직후에는 페이지가 잠깐 이전 파일을 줄 수 있어 몇 번 더 확인한다
+    for (let i = 0; i < 4 && D.generated_utc === before; i++) {
+      try { if (apply(await fromPages())) break; } catch (e) { /* 다시 */ }
+      await sleep(5000);
+    }
+    lastCheck = Date.now();
+    const done = apiOk ? run.status === "completed" : true;
+    if (D.generated_utc !== before) return status(`새로 계산한 결과로 바꿨습니다 (미국 ${mdw(D.us_date)} 종가 · 계산 ${when(D)}).`, "ok");
+    if (!done) return status("계산이 아직 끝나지 않았습니다. 잠시 뒤 다시 눌러 주세요.", "warn", [{ text: "진행 상황", href: run.html_url }]);
+    if (run.conclusion && run.conclusion !== "success") return status("GitHub 계산이 실패했습니다. 화면은 지난 결과 그대로입니다.", "err", [{ text: "실행 기록 보기", href: run.html_url }]);
+    status("계산은 끝났지만 새 결과가 아직 없습니다. 1~2분 뒤 다시 눌러 보세요.", "warn", [{ text: "실행 기록 보기", href: run.html_url }]);
+  }
+
   async function refresh() {
     if (busy) return;
-    const btn = $("btn-refresh"), repo = repoOf(D);
-    busy = true; btn.disabled = true; btn.classList.add("spin");
-    const actionsLink = repo ? { href: `https://github.com/${repo}/actions/workflows/${WF}`, text: "GitHub Actions 열기" } : null;
+    setBusy(true);
     try {
-      if (!tokenGet() || !repo) {
-        status("최신 계산 결과를 불러오는 중…");
-        const nd = await fromPages();
-        const changed = apply(nd);
-        status((changed ? "새 계산 결과로 바꿨습니다" : "이미 가장 최근 계산 결과입니다") + ` (계산 ${when(D)}). 지금 바로 다시 계산하려면 '설정'에서 토큰을 넣으세요.`, "ok");
-        return;
-      }
-      const t0 = Date.now(), sec = () => Math.round((Date.now() - t0) / 1000);
-      status("GitHub에 다시 계산을 요청하는 중…");
-      const r = await gh(`/repos/${repo}/actions/workflows/${WF}/dispatches`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ref: "main" }) });
-      if (r.status === 401) throw new Error("토큰이 올바르지 않거나 만료되었습니다. '설정'에서 다시 넣어 주세요.");
-      if (r.status === 403 || r.status === 404) throw new Error("토큰에 이 저장소의 Actions 쓰기 권한이 없습니다. '설정'의 안내대로 권한을 확인해 주세요.");
-      if (!r.ok) throw new Error(`요청이 거절되었습니다 (HTTP ${r.status}).`);
+      status("최신 계산 결과를 확인하는 중…");
+      const changed = apply(await fromPages());
+      lastCheck = Date.now();
+      const repo = repoOf(D);
       let run = null;
-      while (!run && sec() < 90) {
-        await sleep(3000);
-        status(`요청이 접수되기를 기다리는 중… ${sec()}초`);
-        const rr = await gh(`/repos/${repo}/actions/workflows/${WF}/runs?event=workflow_dispatch&per_page=5`);
-        if (rr.ok) run = ((await rr.json()).workflow_runs || []).find((x) => new Date(x.created_at).getTime() >= t0 - 60000) || null;
-      }
-      if (!run) throw new Error("계산이 시작되지 않았습니다.");
-      while (run.status !== "completed" && sec() < 600) {
-        status((run.status === "in_progress" ? "최신 데이터를 계산하고 페이지에 올리는 중" : "실행 순서를 기다리는 중") + `… ${sec()}초 (보통 1~3분)`);
-        await sleep(5000);
-        const rr = await gh(`/repos/${repo}/actions/runs/${run.id}`);
-        if (rr.ok) run = await rr.json();
-      }
-      if (run.status !== "completed") { status("아직 끝나지 않았습니다. 잠시 뒤 다시 눌러 주세요.", "warn", { href: run.html_url, text: "진행 상황 보기" }); return; }
-      let nd = null;
-      try { nd = await fromRepo(repo); } catch (e) { nd = await fromPages().catch(() => null); }
-      const changed = nd ? apply(nd) : false;
-      if (run.conclusion !== "success") status(changed ? `데이터는 새로 계산했지만 페이지 배포에 실패했습니다 (계산 ${when(D)}).` : "계산에 실패했습니다.", "err", { href: run.html_url, text: "실행 기록 보기" });
-      else if (changed) status(`최신 데이터로 갱신했습니다 (계산 ${when(D)}).`, "ok");
-      else status("계산은 끝났지만 새 데이터가 없습니다. 데이터 수집이 실패했을 수 있습니다.", "warn", { href: run.html_url, text: "실행 기록 보기" });
+      if (repo) { try { run = (await recentRuns(repo)).find((x) => x.status !== "completed") || null; } catch (e) { /* 확인 못 하면 일정만 안내 */ } }
+      if (run) await watchRun(repo, run);
+      else summary(changed);
     } catch (e) {
-      let msg = e.message || String(e);
-      if (location.protocol === "file:") msg = "미리보기 파일에서는 새로고침이 동작하지 않습니다. 배포된 페이지에서 눌러 주세요.";
-      else if (e instanceof TypeError) msg = (tokenGet() ? "GitHub에" : "페이지 서버에") + " 연결하지 못했습니다. 네트워크를 확인하고 다시 눌러 주세요.";
-      else if (/^HTTP /.test(msg)) msg = `최신 계산 결과를 불러오지 못했습니다 (${msg}).`;
-      status(msg, "err", actionsLink);
+      const msg = location.protocol === "file:" ? "미리보기 파일에서는 새로고침이 동작하지 않습니다. 배포된 페이지에서 눌러 주세요."
+        : e instanceof TypeError ? "서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요."
+        : `최신 계산 결과를 불러오지 못했습니다 (${e.message || e}).`;
+      status(msg, "err");
     } finally {
-      busy = false; btn.disabled = false; btn.classList.remove("spin");
+      setBusy(false);
     }
   }
 
-  function wireRefresh() {
-    $("btn-refresh").addEventListener("click", refresh);
-    const dlg = $("gh-dlg"), inp = $("gh-token");
-    const repo = repoOf(D);
-    $("gh-repo-name").textContent = repo ? repo.split("/")[1] : "이 저장소";
-    if (repo) $("gh-run-link").href = `https://github.com/${repo}/actions/workflows/${WF}`;
-    const sync = () => { $("btn-gh").textContent = tokenGet() ? "설정 ✓" : "설정"; };
-    sync();
-    $("btn-gh").addEventListener("click", () => { inp.value = ""; inp.placeholder = tokenGet() ? "저장된 토큰이 있습니다 (바꾸려면 새로 붙여 넣기)" : "github_pat_…"; dlg.showModal(); });
-    $("gh-clear").addEventListener("click", () => { store.set("nd2x.gh", {}); sync(); dlg.close(); status("토큰을 지웠습니다. 새로고침은 가장 최근 계산 결과만 불러옵니다.", "ok"); });
-    $("gh-cancel").addEventListener("click", () => dlg.close());
-    $("gh-form").addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      const t = inp.value.trim();
-      if (t) { store.set("nd2x.gh", { token: t }); sync(); status("토큰을 저장했습니다. 이제 새로고침을 누르면 GitHub에서 바로 다시 계산합니다.", "ok"); }
-      dlg.close();
-    });
+  // 'GitHub에서 지금 계산'을 누른 뒤: 새 실행이 시작되면 끝날 때까지 지켜본다 (GitHub 로그인 후 Run workflow 필요)
+  async function watchForNew(repo) {
+    if (busy) return;
+    setBusy(true);
+    const t0 = Date.now();
+    try {
+      status("열린 GitHub 화면에서 'Run workflow'를 누르세요. 계산이 시작되면 여기서 끝날 때까지 지켜보다가 자동으로 바꿉니다.");
+      let run = null;
+      while (!run && Date.now() - t0 < 10 * 60000) {
+        await sleep(20000);
+        try { run = (await recentRuns(repo)).find((x) => new Date(x.created_at).getTime() >= t0 - 60000) || null; }
+        catch (e) { status("GitHub 상태를 확인하지 못했습니다(조회 한도). 계산이 끝난 뒤 새로고침을 눌러 주세요.", "warn"); return; }
+      }
+      if (!run) { status("새 계산이 시작되지 않았습니다. GitHub에서 Run workflow를 눌렀는지 확인해 주세요.", "warn", nowLink(repo)); return; }
+      await watchRun(repo, run);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // 열어 둔 동안: 화면으로 돌아오거나 5분마다 새 결과가 있는지 조용히 확인한다 (GitHub 조회 한도는 쓰지 않음)
+  async function autoCheck() {
+    if (busy || document.hidden || !D || window.__DASH_DATA__ || Date.now() - lastCheck < 4 * 60000) return;
+    lastCheck = Date.now();
+    try { if (apply(await fromPages())) status(`새 계산 결과가 나와 자동으로 바꿨습니다 (미국 ${mdw(D.us_date)} 종가 · 계산 ${when(D)}).`, "ok"); else renderStamp(D); }
+    catch (e) { /* 조용히 무시 */ }
   }
 
   // ---------------------------------------------------------------- 시작
   async function main() {
-    let d = window.__DASH_DATA__ || null;
+    let d = window.__DASH_DATA__ || null, offline = false;
     if (!d) {
-      try { d = await fromPages(); }
-      catch (e) { d = cached(); if (!d) { $("stamp").textContent = "데이터를 불러오지 못했습니다: " + e; return; } }
+      try { d = await fromPages(); remember(d); }
+      catch (e) { d = cached(); offline = true; if (!d) { $("stamp").textContent = "데이터를 불러오지 못했습니다: " + e; return; } }
     }
-    const c = cached();
-    if (newer(c, d) && c.schema === d.schema) d = c;   // 방금 새로고침한 결과가 페이지보다 새것이면 그걸 쓴다
     renderAll(d);
-    wireRefresh();
+    $("btn-refresh").addEventListener("click", refresh);
+    document.addEventListener("visibilitychange", autoCheck);
+    setInterval(autoCheck, 5 * 60000);
+    if (offline) status("인터넷에 연결되지 않아 마지막으로 받은 결과를 보여 줍니다.", "warn");
+    try { localStorage.removeItem("nd2x.gh"); } catch (e) { /* 예전 토큰 기능의 흔적 정리 */ }
   }
   main();
 })();
