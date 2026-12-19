@@ -24,14 +24,18 @@
 
   <!-- 1. 오늘 할 일 -->
   <section class="card hero" aria-labelledby="hero-title">
-    <h2 id="hero-title" class="muted small" style="font-weight:600">오늘 할 일</h2>
-    <div style="margin-top:8px"><span class="pill" id="pill"><span class="dot"></span><span id="pill-text">-</span></span></div>
+    <div class="hero-top">
+      <h2 id="hero-title" class="eyebrow">오늘 할 일</h2>
+      <span class="pill" id="pill"><span class="dot"></span><span id="pill-text">-</span></span>
+    </div>
     <p class="headline" id="headline">-</p>
     <p class="sub" id="sub"></p>
-    <ul class="todo" id="todo"></ul>
-    <div class="money empty" id="money"></div>
+    <div class="hero-body">
+      <ul class="todo" id="todo"></ul>
+      <div class="money empty" id="money"></div>
+    </div>
     <div class="spent" id="spent" hidden>
-      <h3 style="color:var(--ink)">이번 하락에서 이미 발동된 단계</h3>
+      <h3>이번 하락에서 이미 발동된 단계</h3>
       <ul class="spent-list" id="spent-list"></ul>
       <p class="spent-note" id="spent-note"></p>
     </div>
@@ -42,8 +46,8 @@
   <div class="grid">
     <section class="card" aria-labelledby="ci-title">
       <div class="card-head"><h2 id="ci-title">준수지수 <span class="muted small">(근사)</span></h2><span class="muted small" id="ci-date"></span></div>
-      <div><span class="stat" id="ci-val">-</span><span class="zone-tag" id="ci-zone"></span></div>
-      <p class="small muted" style="margin-top:4px">50%가 적정. 낮을수록 과열, 높을수록 저평가</p>
+      <div class="statline"><span class="stat" id="ci-val">-</span><span class="zone-tag" id="ci-zone"></span></div>
+      <p class="caption">50%가 적정. 낮을수록 과열, 높을수록 저평가</p>
       <div class="zbar" id="zbar" role="img"></div>
       <dl class="kv" id="ci-kv"></dl>
       <div class="trend" id="ci-trend"></div>
@@ -51,27 +55,28 @@
 
     <section class="card" aria-labelledby="pond-title">
       <div class="card-head"><h2 id="pond-title">웅덩이 단계 <span class="muted small">(나스닥100)</span></h2><span class="muted small" id="pond-date"></span></div>
-      <div><span class="stat" id="pond-val">-</span><span class="zone-tag" id="pond-tag"></span></div>
+      <div class="statline"><span class="stat" id="pond-val">-</span><span class="zone-tag" id="pond-tag"></span></div>
       <ul class="stages" id="stages"></ul>
     </section>
 
     <section class="card" aria-labelledby="fx-title">
       <div class="card-head"><h2 id="fx-title">환율 · ETF 나누기</h2><span class="muted small" id="fx-date"></span></div>
-      <div><span class="stat" id="fx-val">-</span><span class="zone-tag" id="fx-chg"></span></div>
+      <div class="statline"><span class="stat" id="fx-val">-</span><span class="zone-tag" id="fx-chg"></span></div>
       <div class="meter" id="fx-meter" role="img"></div>
       <div class="meter-labels" id="fx-meter-labels"></div>
-      <h3 style="margin-top:16px">살 때 비율</h3>
+      <h3 class="sec-title">살 때 비율</h3>
       <div class="split" id="split" role="img"></div>
-      <div class="legend" id="split-legend"></div>
+      <div class="split-legend" id="split-legend"></div>
       <p class="note" id="split-why"></p>
       <dl class="kv" id="fx-kv"></dl>
+      <p class="note" id="fx-hedge"></p>
     </section>
   </div>
 
   <!-- 3. 차트 -->
   <section class="card chart-card" aria-labelledby="chart-title">
     <div class="card-head"><h2 id="chart-title">나스닥100 최근 6개월</h2><span class="muted small">숫자는 매수 신호가 켜진 날 (단계)</span></div>
-    <div class="legend" id="chart-legend" style="margin-bottom:6px"></div>
+    <div class="legend" id="chart-legend"></div>
     <div class="chart" id="chart"></div>
     <details class="table-view"><summary>표로 보기</summary><div class="tbl-wrap" id="chart-table"></div></details>
   </section>
@@ -79,12 +84,14 @@
   <!-- 4. 내 계좌 -->
   <section class="card acct" aria-labelledby="acct-title">
     <div class="card-head"><h2 id="acct-title">내 계좌</h2><span class="muted small" id="acct-save">이 브라우저에만 저장되고, 어디에도 전송되지 않습니다</span></div>
-    <div class="inputs">
-      <label>대기 현금 (웅덩이용)<span class="in"><input id="in-cash" inputmode="numeric" autocomplete="off" placeholder="0"><span class="u">원</span></span></label>
-      <label>TIGER 보유 수량<span class="in"><input id="in-tiger" inputmode="numeric" autocomplete="off" placeholder="0"><span class="u">주</span></span></label>
-      <label>KODEX(H) 보유 수량<span class="in"><input id="in-kodex" inputmode="numeric" autocomplete="off" placeholder="0"><span class="u">주</span></span></label>
+    <div class="acct-body">
+      <div class="inputs">
+        <label><span class="lb">대기 현금 <span class="muted">(웅덩이용)</span></span><span class="in"><input id="in-cash" inputmode="numeric" autocomplete="off" placeholder="0"><span class="u">원</span></span></label>
+        <label><span class="lb">TIGER 보유 수량</span><span class="in"><input id="in-tiger" inputmode="numeric" autocomplete="off" placeholder="0"><span class="u">주</span></span></label>
+        <label><span class="lb">KODEX(H) 보유 수량</span><span class="in"><input id="in-kodex" inputmode="numeric" autocomplete="off" placeholder="0"><span class="u">주</span></span></label>
+      </div>
+      <div class="acct-out" id="acct-out"></div>
     </div>
-    <div class="acct-out" id="acct-out"></div>
   </section>
 
   <!-- 5. 판단 기준 -->
@@ -92,24 +99,24 @@
     <summary><h2>투자 판단 기준</h2></summary>
     <div class="rule">
       <h3>① 준수지수 7구간 <span class="muted small">(준수성가 공개 영상의 공식 구간)</span></h3>
-      <div class="tbl-wrap"><table id="t-ci"><thead><tr><th>구간</th><th>준수지수</th><th>지금 나스닥 종합</th><th>뜻 · 과거 예 (근사치 기준)</th></tr></thead><tbody></tbody></table></div>
+      <div class="tbl-wrap"><table class="stack" id="t-ci"><thead><tr><th>구간</th><th>준수지수</th><th>지금 나스닥 종합</th><th>뜻 · 과거 예 (근사치 기준)</th></tr></thead><tbody></tbody></table></div>
     </div>
     <div class="rule">
       <h3>② 구간별로 할 일 <span class="muted small">(1~4차는 웅덩이 단계 · 지금 구간은 회색 줄)</span></h3>
-      <div class="tbl-wrap"><table class="mx" id="t-mx"><thead><tr><th>구간</th><th>월 적립금</th><th>1차</th><th>2차</th><th>3차</th><th>4차</th><th>그 밖에</th></tr></thead><tbody></tbody></table></div>
-      <p class="small muted" style="margin:6px 0 0">1·2차는 대기 현금 대비, 3·4차는 그때 남은 대기 현금 대비 비율입니다. 이 표는 준수성가의 공식 기준이 아니라 이 대시보드의 제안이며 설정에서 바꿀 수 있습니다.</p>
+      <div class="tbl-wrap"><table class="mx stack" id="t-mx"><thead><tr><th>구간</th><th>월 적립금</th><th>1차</th><th>2차</th><th>3차</th><th>4차</th><th>그 밖에</th></tr></thead><tbody></tbody></table></div>
+      <p class="caption">1·2차는 대기 현금 대비, 3·4차는 그때 남은 대기 현금 대비 비율입니다. 이 표는 준수성가의 공식 기준이 아니라 이 대시보드의 제안이며, 저장소의 설정 파일(config/settings.json)에서 바꿀 수 있습니다.</p>
     </div>
     <div class="rule">
       <h3>③ 웅덩이: 언제 살지 <span class="muted small">(나스닥100 종가 기준)</span></h3>
-      <div class="tbl-wrap"><table id="t-pond"><thead><tr><th>단계</th><th>신호</th><th>나눠 사기</th><th>다시 켜지는 조건</th></tr></thead><tbody></tbody></table></div>
+      <div class="tbl-wrap"><table class="stack" id="t-pond"><thead><tr><th>단계</th><th>신호</th><th>나눠 사기</th><th>다시 켜지는 조건</th></tr></thead><tbody></tbody></table></div>
     </div>
     <div class="rule">
       <h3>④ 무엇을 살지: TIGER와 KODEX(H)</h3>
-      <ul id="t-etf" style="margin:0;padding-left:18px;display:grid;gap:4px;font-size:14px"></ul>
+      <ul class="bullets" id="t-etf"></ul>
     </div>
     <div class="rule">
       <h3>⑤ 기본 원칙</h3>
-      <ul style="margin:0;padding-left:18px;display:grid;gap:4px;font-size:14px">
+      <ul class="bullets">
         <li>기본은 팔지 않고 보유합니다. 초고위험 구간에서만 2배 ETF 비중을 점검합니다(선택).</li>
         <li>준수지수는 "오늘 사야 할까, 팔아야 할까"가 아니라 "오늘 움직일 이유가 있는가"를 묻는 도구입니다(준수성가).</li>
         <li>신호는 미국 장 마감 값으로 판단하고, 다음 한국 장에서 지정가로 삽니다.</li>

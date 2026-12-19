@@ -81,10 +81,10 @@
 
   // ---------------------------------------------------------------- 상단
   function renderStamp(d) {
-    const s = clear($("stamp"));
-    s.append("기준 ", el("b", null, "미국 " + mdw(d.us_date) + " 종가"), " → 한국 " + mdw(d.trade_date_kr) + " 장 · 계산 " + d.generated_kst.slice(5).replace("-", "/"));
-    const nx = nextRun(d);
-    if (nx) s.append(" · 다음 계산 " + kstLabel(nx));
+    const s = clear($("stamp")), nx = nextRun(d);
+    // GitHub 예약 실행은 정한 시각보다 보통 30분~1시간 늦게 시작하므로 '이후'로 적는다
+    s.append(el("span", null, el("b", null, "미국 " + mdw(d.us_date) + " 종가"), " 기준 → 한국 " + mdw(d.trade_date_kr) + " 장"),
+      el("span", null, "계산 " + d.generated_kst.slice(5).replace("-", "/") + (nx ? " · 다음 계산 " + kstLabel(nx) + " 이후" : "")));
     const w = [...(d.warnings || [])];
     const age = (Date.now() - new Date(d.us_date + "T21:00:00Z").getTime()) / 86400000;
     if (age > 4.5) w.unshift(`데이터가 ${Math.floor(age)}일 전 값입니다. 자동 갱신이 멈췄는지 확인하세요.`);
@@ -147,12 +147,12 @@
       const pt = d.etf.tiger.price, pk = d.etf.kodex.price;
       const at = (today * sp.tiger) / 100, ak = (today * sp.kodex) / 100;
       money.classList.remove("empty");
-      money.append(el("div", { class: "small muted" }, plan.title + " (대기 현금 " + won(a.cash) + " 기준)"), el("div", { class: "big" }, won(today)));
+      money.append(el("div", { class: "m-title" }, plan.title + " (대기 현금 " + won(a.cash) + " 기준)"), el("div", { class: "big" }, won(today)));
       const r = el("div", { class: "row" });
       if (at > 0) r.append(el("span", null, `TIGER ${won(at)}` + (pt ? ` (약 ${nf0.format(Math.floor(at / pt))}주)` : "")));
       if (ak > 0) r.append(el("span", null, `KODEX(H) ${won(ak)}` + (pk ? ` (약 ${nf0.format(Math.floor(ak / pk))}주)` : "")));
       money.append(r);
-      if (Math.abs(total - today) > 1) money.append(el("div", { class: "small muted", style: "margin-top:4px" }, `이번 단계 총액 ${won(total)}을 나눠 사는 중 · 남는 현금 ${won(rem)}`));
+      if (Math.abs(total - today) > 1) money.append(el("div", { class: "m-note" }, `이번 단계 총액 ${won(total)}을 나눠 사는 중 · 남는 현금 ${won(rem)}`));
     } else if (plan) {
       money.classList.add("empty");
       money.textContent = "아래 '내 계좌'에 대기 현금을 넣으면 살 금액과 주식 수를 계산해 드립니다.";
@@ -204,6 +204,9 @@
         "그때 산 단계는 체크하세요. 구간을 벗어난 단계는 지금 따라 사지 말고 다음 신호를 기다립니다.";
   }
 
+  // 값 목록: 이름 | 값 (+ 값 아래 작은 설명)
+  const kvAdder = (kv) => (k, v, note) => kv.append(el("dt", null, k), el("dd", null, v, note ? el("span", { class: "dd-note" }, note) : null));
+
   // ---------------------------------------------------------------- 준수지수 카드
   function renderCI(d) {
     const c = d.ci;
@@ -222,15 +225,14 @@
     const ends = el("div", { class: "ends", "aria-hidden": "true" }, el("span", null, "← 비쌈(과열)"), el("span", null, "쌈(저평가) →"));
     bar.append(track, mk, ticks, ends);
     bar.setAttribute("aria-label", `준수지수 ${c.value}%, ${c.zone_label} 구간 (7구간 중 ${c.zone + 1}번째)`);
-    const kv = clear($("ci-kv"));
-    const add = (k, v) => kv.append(el("dt", null, k), el("dd", null, v));
+    const kv = clear($("ci-kv")), add = kvAdder(kv);
     add("나스닥 종합", nf0.format(c.index_close));
-    add("적정가 (50%)", nf0.format(c.fair) + "  (지금 " + pct(c.premium_pct) + ")");
+    add("적정가 (50%)", nf0.format(c.fair), "지금 " + pct(c.premium_pct));
     const nv = c.nav || {};
-    if (nv.hotter) add(`${nv.hotter.name}까지`, `${nf0.format(nv.hotter.level)} 위 (${pct(nv.hotter.dist_pct)})`);
-    if (nv.cooler) add(`${nv.cooler.name}까지`, `${nf0.format(nv.cooler.level)} 아래 (${pct(nv.cooler.dist_pct)})`);
+    if (nv.hotter) add(`${nv.hotter.name}까지`, nf0.format(nv.hotter.level), `지금보다 ${pct(nv.hotter.dist_pct)}`);
+    if (nv.cooler) add(`${nv.cooler.name}까지`, nf0.format(nv.cooler.level), `지금보다 ${pct(nv.cooler.dist_pct)}`);
     // 2배 ETF는 지수 변화의 제곱보다 더 빠진다(변동성 손실·비용). 그래서 '넘게'로 표시
-    if (nv.to_fair && nv.to_fair.index_pct < 0) add("적정가로 내리면", `2배 ETF 약 ${Math.abs(nv.to_fair.lev2_pct)}% 넘게 손실`);
+    if (nv.to_fair && nv.to_fair.index_pct < 0) add("적정가로 내리면", `약 ${Math.abs(nv.to_fair.lev2_pct)}% 넘게 손실`, "2배 ETF 기준");
     const tr = clear($("ci-trend"));
     const ag = Object.entries(c.ago || {}).reverse();
     if (ag.length) {
@@ -239,7 +241,7 @@
       row.append(el("span", { class: "now" }, "지금", el("b", null, nf1.format(c.value))));
       const first = ag[0][1], dlt = c.value - first;
       const dir = Math.abs(dlt) < 1 ? "큰 변화 없음" : dlt > 0 ? "저평가 쪽으로 이동 중" : "과열 쪽으로 이동 중";
-      tr.append(row, el("p", { class: "note" }, `${ag[0][0]}보다 ${dlt >= 0 ? "+" : ""}${nf1.format(dlt)}%p · ${dir}`));
+      tr.append(row, el("p", { class: "note" }, `${ag[0][0]}보다 ${dlt >= 0 ? "+" : ""}${nf1.format(dlt)}%p\u00a0· ${dir}`));   // '·'가 줄 맨 앞에 오지 않게
     }
   }
 
@@ -289,28 +291,28 @@
       el("div", { class: "avg", style: "left:" + av + "%" }), el("div", { class: "pin", style: "left:" + Math.max(0, Math.min(100, at)) + "%" }));
     m.setAttribute("aria-label", `1년 범위 ${nf0.format(f.min_1y)}~${nf0.format(f.max_1y)}원 중 ${nf0.format(f.usdkrw)}원`);
     const ml = clear($("fx-meter-labels"));
-    ml.append(el("span", null, "1년 최저 " + nf0.format(f.min_1y)), el("span", null, "평균 " + nf0.format(f.mean_1y) + " (회색 눈금)"), el("span", null, "최고 " + nf0.format(f.max_1y)));
+    ml.append(el("span", null, "1년 최저 " + nf0.format(f.min_1y)), el("span", null, el("i", { class: "avg-key", "aria-hidden": "true" }), "평균 " + nf0.format(f.mean_1y)), el("span", null, "최고 " + nf0.format(f.max_1y)));
     const s = clear($("split"));
-    if (sp.tiger > 0) s.append(el("div", { class: "t", style: "flex:" + sp.tiger }, sp.tiger + "%"));
-    if (sp.kodex > 0) s.append(el("div", { class: "h", style: "flex:" + sp.kodex }, sp.kodex + "%"));
+    // 막대는 비율만 보여 주고, 숫자는 아래 목록에 크게 적는다
+    if (sp.tiger > 0) s.append(el("div", { class: "t", style: "flex:" + sp.tiger }));
+    if (sp.kodex > 0) s.append(el("div", { class: "h", style: "flex:" + sp.kodex }));
     s.setAttribute("aria-label", `TIGER ${sp.tiger}%, KODEX(H) ${sp.kodex}%`);
     const lg = clear($("split-legend"));
-    lg.append(el("span", null, el("i", { style: "background:var(--s1)" }), "TIGER 418660 (환율 노출)"),
-      el("span", null, el("i", { style: "background:var(--s2)" }), "KODEX(H) 409820 (환헤지)"));
+    for (const [c, name, kind, v] of [["var(--s1)", "TIGER 418660", "환율 노출", sp.tiger], ["var(--s2)", "KODEX(H) 409820", "환헤지", sp.kodex]])
+      lg.append(el("div", null, el("i", { style: "background:" + c }), el("span", null, name + " ", el("span", { class: "muted" }, "(" + kind + ")")), el("b", null, v + "%")));
     $("split-why").textContent = sp.why;
-    const kv = clear($("fx-kv"));
-    const add = (k, v) => kv.append(el("dt", null, k), el("dd", null, v));
-    add("환율 위치", `1년 하위 ${f.pct_1y}% · 3년 하위 ${f.pct_3y}%`);
+    const kv = clear($("fx-kv")), add = kvAdder(kv);
+    add("환율 위치", `1년 하위 ${f.pct_1y}%`, `3년 하위 ${f.pct_3y}%`);
     const hb = el("span", { class: "badge" + (f.hedge.state === "broken" ? " bad" : "") }, f.hedge.label);
     add("자연 헤지", hb);
     const carryAge = f.carry ? (Date.now() - new Date(f.carry.us_date + "T00:00:00").getTime()) / 86400000 : Infinity;
-    if (carryAge <= 60) add("헤지 비용", (f.carry.kodex_vs_tiger_pp < 0 ? `KODEX(H)가 연 약 ${Math.abs(f.carry.kodex_vs_tiger_pp).toFixed(1)}%p 불리` : `KODEX(H)가 연 약 ${f.carry.kodex_vs_tiger_pp.toFixed(1)}%p 유리`) +
-      ` (금리 ${md(f.carry.us_date)} 기준)`);
+    if (carryAge <= 60) add("헤지 비용", `연 약 ${Math.abs(f.carry.kodex_vs_tiger_pp).toFixed(1)}%p`,
+      `KODEX(H)가 ${f.carry.kodex_vs_tiger_pp < 0 ? "불리" : "유리"}\u00a0· 금리 ${md(f.carry.us_date)} 기준`);
     const e = d.etf;
-    const px = (x) => x.price ? `${nf0.format(x.price)}원 (${pct(x.chg_pct, 2)})` : "-";
+    const px = (x) => x.price ? el("span", null, nf0.format(x.price) + "원 ", el("span", { class: "chg" }, pct(x.chg_pct, 2))) : "-";
     add("TIGER", px(e.tiger));
     add("KODEX(H)", px(e.kodex));
-    kv.append(el("dt", { style: "grid-column:1/-1;font-size:12.5px" }, f.hedge.text));
+    $("fx-hedge").textContent = f.hedge.text;
   }
 
   // ---------------------------------------------------------------- 차트
@@ -352,8 +354,8 @@
 
     function draw() {
       clear(host);
-      const W = Math.max(300, host.clientWidth), H = W < 520 ? 230 : 280;
-      const M = { t: 18, r: 12, b: 26, l: 46 };
+      const W = Math.max(300, host.clientWidth), H = W < 520 ? 240 : 300;
+      const M = { t: 18, r: 12, b: 28, l: 50 };
       const vals = [];
       for (const s of SERIES) for (const v of c[s.key]) if (v != null) vals.push(v);
       let lo = Math.min(...vals), hi = Math.max(...vals);
@@ -361,15 +363,15 @@
       const step = niceStep(hi - lo, 4);
       const y = (v) => M.t + (1 - (v - lo) / (hi - lo)) * (H - M.t - M.b);
       // 끝 라벨: 좁은 화면은 범례만, 넓은 화면은 겹치지 않게 위아래로 밀어 배치
-      const ends = W < 520 ? [] : spread(SERIES.map((s) => ({ s, y0: y(c[s.key][N - 1]) })), 13, M.t, H - M.b);
-      if (ends.length) M.r = 66;
+      const ends = W < 520 ? [] : spread(SERIES.map((s) => ({ s, y0: y(c[s.key][N - 1]) })), 15, M.t, H - M.b);
+      if (ends.length) M.r = 72;
       const x = (i) => M.l + (i / (N - 1)) * (W - M.l - M.r);
       const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", tabindex: "0",
         "aria-label": `나스닥100 최근 6개월. 마지막 ${nf0.format(c.close[N - 1])}, 20일선 ${nf0.format(c.ma20[N - 1])}, 60일선 ${nf0.format(c.ma60[N - 1])}, 120일선 ${nf0.format(c.ma120[N - 1])}` });
       // 눈금선
       for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
         svg.append(sv("line", { x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), stroke: "var(--grid)", "stroke-width": 1 }));
-        const t = sv("text", { x: M.l - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 11, fill: "var(--ink-2)" });
+        const t = sv("text", { x: M.l - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 12, fill: "var(--ink-2)" });
         t.textContent = v >= 10000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + "K" : nf0.format(v);
         svg.append(t);
       }
@@ -378,7 +380,7 @@
       c.dates.forEach((s, i) => {
         const mth = +s.slice(5, 7);
         if (prevM !== null && mth !== prevM) {
-          const t = sv("text", { x: x(i), y: H - 8, "text-anchor": "middle", "font-size": 11, fill: "var(--ink-2)" });
+          const t = sv("text", { x: x(i), y: H - 8, "text-anchor": "middle", "font-size": 12, fill: "var(--ink-2)" });
           t.textContent = mth + "월"; svg.append(t);
           svg.append(sv("line", { x1: x(i), x2: x(i), y1: H - M.b, y2: H - M.b + 4, stroke: "var(--axis)", "stroke-width": 1 }));
         }
@@ -392,7 +394,7 @@
         svg.append(sv("path", { d: dstr, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
       }
       for (const e of ends) {
-        const t = sv("text", { x: W - M.r + 6, y: e.yy + 4, "font-size": 11, fill: "var(--ink-2)" });
+        const t = sv("text", { x: W - M.r + 6, y: e.yy + 4, "font-size": 12, fill: "var(--ink-2)" });
         if (Math.abs(e.yy - e.y0) > 2) svg.append(sv("line", { x1: W - M.r + 1, x2: W - M.r + 4, y1: e.y0, y2: e.yy, stroke: "var(--axis)", "stroke-width": 1 }));
         t.textContent = e.s.short; svg.append(t);
       }
@@ -404,9 +406,9 @@
         const i = c.dates.indexOf(dt); if (i < 0) continue;
         const cx = x(i), cy = y(c.close[i]);
         svg.append(sv("circle", { cx, cy, r: 4.5, fill: "var(--ink)", stroke: "var(--surface)", "stroke-width": 2 }));
-        const up = cx - lastUp >= 18, dn = !up && cx - lastDn >= 18;
+        const up = cx - lastUp >= 20, dn = !up && cx - lastDn >= 20;
         if (!up && !dn) continue;
-        const t = sv("text", { x: cx, y: up ? cy - 10 : cy + 19, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "var(--ink)", class: "halo" });
+        const t = sv("text", { x: cx, y: up ? cy - 11 : cy + 21, "text-anchor": "middle", "font-size": 12, "font-weight": 700, fill: "var(--ink)", class: "halo" });
         t.textContent = st.sort().join("·"); svg.append(t);
         if (up) lastUp = cx; else lastDn = cx;
       }
@@ -493,18 +495,22 @@
   }
   function renderAccountOut(d) {
     const a = account(), out = clear($("acct-out")), tw = tigerWeight(d, a);
-    if (!tw && !a.cash) { out.append(el("span", { class: "muted" }, "보유 수량과 대기 현금을 넣으면 비중 점검과 매수 금액 계산이 켜집니다.")); return; }
+    if (!tw && !a.cash) { out.append(el("p", { class: "caption" }, "보유 수량과 대기 현금을 넣으면 비중 점검과 매수 금액 계산이 켜집니다.")); return; }
+    const kv = el("dl", { class: "kv" }), add = kvAdder(kv);
     if (tw) {
       const [lo, hi] = d.fx.band;
       const okBand = tw.w >= lo && tw.w <= hi;
-      out.append(el("div", null, `평가액 TIGER ${won(tw.vt)} · KODEX(H) ${won(tw.vk)} · 합계 ${won(tw.vt + tw.vk)}`));
-      out.append(el("div", { style: "margin-top:4px" }, `TIGER 비중 `, el("b", null, tw.w.toFixed(1) + "%"), " ",
-        el("span", { class: "badge" + (okBand ? "" : " bad") }, okBand ? `범위 ${lo}~${hi}% 안` : `범위 ${lo}~${hi}% 벗어남 → 신규 매수로 조정`)));
+      add("TIGER 평가액", won(tw.vt));
+      add("KODEX(H) 평가액", won(tw.vk));
+      add("ETF 합계", won(tw.vt + tw.vk));
+      add("TIGER 비중", tw.w.toFixed(1) + "%",
+        el("span", { class: "badge" + (okBand ? "" : " bad") }, okBand ? `범위 ${lo}~${hi}% 안` : `범위 ${lo}~${hi}% 벗어남 → 신규 매수로 조정`));
     }
     if (a.cash) {
       const tot = (tw ? tw.vt + tw.vk : 0) + a.cash;
-      out.append(el("div", { style: "margin-top:4px" }, `대기 현금 ${won(a.cash)}` + (tw ? ` (ETF 포함 전체의 ${((a.cash / tot) * 100).toFixed(0)}%)` : "")));
+      add("대기 현금", won(a.cash), tw ? `ETF 포함 전체의 ${((a.cash / tot) * 100).toFixed(0)}%` : null);
     }
+    out.append(kv);
   }
 
   // ---------------------------------------------------------------- 판단 기준
@@ -527,7 +533,7 @@
       const pTop = lo == null ? null : lv[String(lo)], pBot = hi == null ? null : lv[String(hi)];   // 준수지수가 낮을수록 가격이 높다
       const price = pTop == null ? `${nf0.format(pBot)} 위` : pBot == null ? `${nf0.format(pTop)} 아래` : `${nf0.format(pBot)}~${nf0.format(pTop)}`;
       t1.append(el("tr", i === d.ci.zone ? { class: "cur" } : null,
-        el("td", null, el("span", { class: "swatch", style: "background:" + zoneColor(i) + ";margin-right:6px" }), nm),
+        el("td", null, el("span", { class: "swatch", style: "background:" + zoneColor(i) }), nm),
         el("td", null, rng), el("td", null, price), el("td", null, MEAN[i])));
     });
     const cell = (k, f) => f <= 0 ? "안 삼" : f >= 1 ? "전부" : (k >= 3 ? "남은 " : "") + Math.round(f * 100) + "%";
@@ -536,7 +542,7 @@
     P.forEach((r, i) => {
       const extra = r.review_holdings ? "보유 비중 점검(선택)" : r.deploy >= 1 ? "대기 현금 즉시 전부" : r.deploy > 0 ? `월 적립일마다 대기 현금 ${Math.round(r.deploy * 100)}%` : "";
       t3.append(el("tr", i === d.ci.zone ? { class: "cur" } : null,
-        el("td", null, el("span", { class: "swatch", style: "background:" + zoneColor(i) + ";margin-right:6px" }), names[i]),
+        el("td", null, el("span", { class: "swatch", style: "background:" + zoneColor(i) }), names[i]),
         el("td", null, DCA[r.dca]), ...[1, 2, 3, 4].map((k) => el("td", null, cell(k, r.stages[String(k)]))), el("td", null, extra)));
     });
     const t2 = clear($("t-pond").tBodies[0]);
@@ -547,6 +553,11 @@
       ["3차", `${ma[2]}일선 터치`, `${days["3"]}일`, `${ma[2]}일선보다 ${pc.rearm_pct}% 위로 회복`],
       ["4차", `${ma[2]}일선 아래 + RSI ${pc.rsi_buy} 미만`, days["4"] > 1 ? `${days["4"]}일` : "한 번에", `RSI ${pc.rsi_rearm} 위로 회복`],
     ].forEach((r) => t2.append(el("tr", null, ...r.map((v) => el("td", null, v)))));
+    // 휴대폰에서는 표를 줄마다 카드로 쌓으므로 칸마다 제목을 붙여 둔다 (wide: 긴 설명 칸)
+    for (const [t, wide] of [[$("t-ci"), 3], [$("t-mx"), 6], [$("t-pond"), -1]]) {
+      const heads = [...t.tHead.rows[0].cells].map((th) => th.textContent.trim());
+      for (const tr of t.tBodies[0].rows) [...tr.cells].forEach((td, i) => { td.setAttribute("data-label", heads[i]); if (i === wide) td.classList.add("wide"); });
+    }
     const fx = d.criteria.fx;
     const ul = clear($("t-etf"));
     [
@@ -670,12 +681,13 @@
     const repo = repoOf(D), prev = prevRun(D), next = nextRun(D), gen = new Date(D.generated_utc);
     const base = `(미국 ${mdw(D.us_date)} 종가 · 계산 ${when(D)})`;
     if (prev && gen < prev) {
+      // GitHub 예약 실행은 보통 30분~1시간 늦게 시작한다(실측 24~61분). 2시간이 지나도 없으면 실패나 누락으로 본다
       const late = (Date.now() - prev.getTime()) / 60000;
-      if (late > 45) return status(`예정된 ${kstLabel(prev)} 자동 계산이 아직 반영되지 않았습니다 ${base}. GitHub 지연이나 데이터 수집 실패일 수 있습니다.`, "warn",
+      if (late > 120) return status(`예정된 ${kstLabel(prev)} 자동 계산이 2시간 넘게 반영되지 않았습니다 ${base}. GitHub 지연이나 데이터 수집 실패일 수 있습니다.`, "warn",
         repo ? [{ text: "실행 기록 보기", href: actionsUrl(repo) }, ...nowLink(repo)] : []);
-      return status(`${changed ? "새 계산 결과로 바꿨습니다" : "지금 나와 있는 가장 최근 결과입니다"} ${base}. ${kstLabel(prev)} 자동 계산이 곧 반영됩니다(GitHub 사정으로 늦을 수 있음).`, "ok", nowLink(repo));
+      return status(`${changed ? "새 계산 결과로 바꿨습니다" : "지금 나와 있는 가장 최근 결과입니다"} ${base}. ${kstLabel(prev)} 예정 자동 계산은 아직 반영 전입니다(GitHub에서 보통 30분~1시간 늦게 시작).`, "ok", nowLink(repo));
     }
-    status(`${changed ? "새 계산 결과로 바꿨습니다" : "최신 결과입니다"} ${base}.` + (next ? ` 다음 자동 계산 ${kstLabel(next)}쯤.` : ""), "ok", nowLink(repo));
+    status(`${changed ? "새 계산 결과로 바꿨습니다" : "최신 결과입니다"} ${base}.` + (next ? ` 다음 자동 계산은 ${kstLabel(next)} 이후입니다.` : ""), "ok", nowLink(repo));
   }
 
   // GitHub에서 돌고 있는 계산이 끝날 때까지 지켜보다가 새 결과를 불러온다
