@@ -19,6 +19,11 @@ import numpy as np
 import pandas as pd
 import requests
 
+try:
+    import holidays  # 한국 공휴일(대체공휴일 포함). 없으면 날짜가 고정된 공휴일만 쓴다
+except ImportError:
+    holidays = None
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETTINGS = os.path.join(ROOT, "config", "settings.json")
 OFFICIAL = os.path.join(ROOT, "config", "ci_official.json")
@@ -87,6 +92,11 @@ def yahoo(symbol, rng):
            .tz_convert(tz).normalize().tz_localize(None))
     q = res["indicators"]["quote"][0]
     df = pd.DataFrame({k: q.get(k) for k in ("open", "high", "low", "close")}, index=idx)
+    # Yahoo가 마지막 날 종가만 비워서 줄 때가 있다 → 같은 날의 최종 체결가로 채운다
+    mt, mp = res["meta"].get("regularMarketTime"), res["meta"].get("regularMarketPrice")
+    if len(df) and mt and mp and pd.isna(df["close"].iloc[-1]):
+        if pd.Timestamp(mt, unit="s", tz="UTC").tz_convert(tz).normalize().tz_localize(None) == df.index[-1]:
+            df.iloc[-1, df.columns.get_loc("close")] = float(mp)
     df = df[~df.index.duplicated(keep="last")].dropna(subset=["close"]).astype(float)
     # 장중 미완성 봉 제거 (미국 지수·한국 ETF). 환율은 실시간 값 그대로 쓴다.
     close_hm = {"America/New_York": (16, 20), "Asia/Seoul": (15, 40)}.get(tz)
@@ -117,7 +127,7 @@ def close_series(symbol, rng, fred_id=None):
     except Exception as e:
         if not fred_id:
             raise
-        warn(f"{symbol}: Yahoo에서 받지 못해 FRED {fred_id} 값을 썼습니다.", e)
+        warn(f"{symbol} 값을 Yahoo에서 받지 못해 FRED {fred_id} 값을 썼어요.", e)
         return fred(fred_id), f"FRED {fred_id}"
 
 
@@ -134,6 +144,36 @@ def rnd(x, k=2):
 
 def d2s(d):
     return pd.Timestamp(d).strftime("%Y-%m-%d")
+
+
+# ----------------------------------------------------------------------------- 한국 거래일
+KR_FIXED = {(1, 1), (3, 1), (5, 1), (5, 5), (6, 6), (7, 17), (8, 15), (10, 3), (10, 9), (12, 25)}
+_kr_year = {}
+
+
+def krx_closed(d):
+    """한국거래소 휴장일: 주말, 공휴일(대체공휴일·선거일 포함), 노동절, 연말 마지막 평일."""
+    d = pd.Timestamp(d).date()
+    if d.weekday() >= 5 or (d.month, d.day) == (5, 1):
+        return True
+    last = dt.date(d.year, 12, 31)
+    while last.weekday() >= 5:
+        last -= dt.timedelta(days=1)
+    if d == last:
+        return True
+    if holidays is None:
+        return (d.month, d.day) in KR_FIXED
+    if d.year not in _kr_year:
+        _kr_year[d.year] = holidays.country_holidays("KR", years=d.year)
+    return d in _kr_year[d.year]
+
+
+def next_kr_day(us_date):
+    """미국 날짜의 종가를 보고 살 수 있는 첫 한국 거래일."""
+    d = pd.Timestamp(us_date) + pd.Timedelta(days=1)
+    while krx_closed(d):
+        d += pd.Timedelta(days=1)
+    return d
 
 
 def wilder_rsi(c, n):
@@ -172,7 +212,7 @@ def ci_model(ix, cfg, official):
         if s2 > 0 and shift <= cfg["calibrate_max_shift_pp"]:
             m, s, source = float(m2), float(s2), f"공식값 {len(calib)}개로 자동 보정"
         else:
-            WARN.append(f"준수지수 자동 보정 결과가 기본값과 {shift:.2f}%p 달라 적용하지 않음 (공식값 입력 확인 필요)")
+            WARN.append(f"준수지수 자동 보정 결과가 기본값과 {shift:.2f}%p 달라서 쓰지 않았어요. 입력한 공식값을 확인해 주세요.")
 
     check = []
     for d, v in pts:
@@ -188,15 +228,17 @@ def ci_model(ix, cfg, official):
     val = ci_at(last, m, s)
     fair = math.exp(lp0 + m * n)
     z = cfg["zones"]
-    levels = {str(c): rnd(math.exp(lp0 + m * n + ND.inv_cdf(1 - c / 100) * sdn), 0) for c in z + [50]}
+    # 반올림은 화면에서 한 번만 한다: 정수로 줄여 저장하면 다시 계산할 때 끝자리가 1씩 틀어진다
+    levels = {str(c): rnd(math.exp(lp0 + m * n + ND.inv_cdf(1 - c / 100) * sdn), 2) for c in z + [50]}
     ago = {}
     for lab, k in (("1주 전", 5), ("1개월 전", 21), ("3개월 전", 63)):
         if last - k > o:
             ago[lab] = rnd(ci_at(last - k, m, s), 1)
     hist = [[d2s(ix.index[t]), rnd(ci_at(t, m, s), 2)] for t in range(max(o + 1, last - 130), last + 1)]
     return {
+        "at": lambda us_date: ci_at(ix.index.searchsorted(pd.Timestamp(us_date), side="right") - 1, m, s),   # 과거 날짜의 값 (저장하지 않음)
         "value": rnd(val, 1), "value_raw": rnd(val, 3), "date": d2s(ix.index[-1]),
-        "index_close": rnd(ix.iloc[-1], 2), "fair": rnd(fair, 0), "premium_pct": rnd((ix.iloc[-1] / fair - 1) * 100, 1),
+        "index_close": rnd(ix.iloc[-1], 2), "fair": rnd(fair, 2), "premium_pct": rnd((ix.iloc[-1] / fair - 1) * 100, 1),
         "levels": levels, "ago": ago, "history": hist,
         "calibration": {"source": source, "m_daily": m, "s_daily": s,
                          "mean_abs_err": rnd(np.mean(np.abs(used)), 2) if used else None,
@@ -265,8 +307,9 @@ def pond_engine(px, cfg):
         if k < 4:
             m = ma[k].iloc[L]
             cond = bool(p <= m)
-            info = {"line": names[k], "line_value": rnd(m, 2), "dist_pct": rnd((p / m - 1) * 100, 1),
-                    "rearm_value": rnd(m * rearm, 2)}
+            # dist: 선에서 지금 가격까지, to_line: 지금 가격에서 선까지 (분모가 달라 값이 조금 다르다)
+            info = {"line": names[k], "line_value": rnd(m, 4), "dist_pct": rnd((p / m - 1) * 100, 1),
+                    "to_line_pct": rnd((m / p - 1) * 100, 1), "rearm_value": rnd(m * rearm, 4)}
             trigger = f"{names[k]} 터치"
         else:
             cond = bool(p <= ma[3].iloc[L] and r < cfg["rsi_buy"])
@@ -274,13 +317,16 @@ def pond_engine(px, cfg):
                     "below_ma": bool(p <= ma[3].iloc[L])}
             trigger = f"{names[3]} 아래 + RSI {cfg['rsi_buy']} 미만"
         lf = last_fire[k]
-        since = None if lf is None else L - lf
+        # 나눠 사는 날은 화면이 할 일을 알려 주는 한국 장으로 센다: 미국 종가가 새로 나온 다음 첫 한국 장.
+        # 한국이 쉬는 날과, 미국이 쉬어서 새 종가가 없는 다음 날은 건너뛰므로 몫이 빠지지 않는다.
+        # 도중에 선 위로 회복해도 시작한 분할 매수는 끝까지 이어 간다.
+        day = None if lf is None else len({next_kr_day(d) for d in c.index[lf:]})
         stages.append({
             "id": k, "trigger": trigger, "days": days, "armed": armed[k], "cond_now": cond,
             "last_fire": None if lf is None else d2s(c.index[lf]),
-            "sessions_since": since,
-            "window_active": (not armed[k]) and since is not None and since < days,
-            "window_day": None if since is None else since + 1,
+            "sessions_since": None if lf is None else L - lf,
+            "window_active": day is not None and day <= days,
+            "window_day": day,
             **info,
         })
     depth = 0
@@ -294,16 +340,16 @@ def pond_engine(px, cfg):
     chart = {
         "dates": [d2s(d) for d in c.index[n0:]],
         "close": [rnd(x) for x in c.iloc[n0:]],
-        "ma20": [rnd(x) for x in ma[1].iloc[n0:]],
-        "ma60": [rnd(x) for x in ma[2].iloc[n0:]],
-        "ma120": [rnd(x) for x in ma[3].iloc[n0:]],
+        "ma20": [rnd(x, 4) for x in ma[1].iloc[n0:]],
+        "ma60": [rnd(x, 4) for x in ma[2].iloc[n0:]],
+        "ma120": [rnd(x, 4) for x in ma[3].iloc[n0:]],
         "fires": [{"date": d2s(c.index[t]), "stage": k, "close": rnd(c.iloc[t])} for t, k in fires if t >= n0],
     }
     return {
         "date": d2s(c.index[L]), "close": rnd(p), "rsi": rnd(r, 1),
         "high_52w": rnd(hi), "from_high_pct": rnd((p / hi - 1) * 100, 1),
         "depth": depth, "stages": stages,
-        "new_today": [k for t, k in fires if t == L],
+        "new_today": [s["id"] for s in stages if s["window_day"] == 1],   # 다음 한국 장에서 처음 살 수 있는 신호
         "chart": chart,
     }
 
@@ -317,8 +363,9 @@ def fx_engine(fx, ndx_close, cfg, dff, krc):
     z1 = (last - y1.mean()) / y1.std()
     pct1 = float((y1 < last).mean() * 100)
     pct3 = float((y3 < last).mean() * 100)
-    # 자연 헤지: 최근 26주 나스닥100 vs 원/달러 주간 수익률 상관
+    # 자연 헤지: 최근 26주 나스닥100 vs 원/달러 주간 수익률 상관 (아직 안 끝난 이번 주는 뺀다: 이름표가 날마다 흔들리지 않게)
     wk = pd.concat([ndx_close.resample("W-FRI").last(), fx.resample("W-FRI").last()], axis=1, sort=True).dropna()
+    wk = wk[wk.index <= ndx_close.index[-1]]
     wr = np.log(wk).diff().dropna().iloc[-cfg["hedge_weeks"]:]
     corr = float(wr.iloc[:, 0].corr(wr.iloc[:, 1])) if len(wr) > 10 else float("nan")
     if corr <= -0.2:
@@ -366,48 +413,53 @@ def etf_prices():
             out[key] = {**{k: e[k] for k in ("code", "name", "short")}, "price": rnd(c.iloc[-1], 0),
                         "date": d2s(c.index[-1]), "chg_pct": rnd((c.iloc[-1] / c.iloc[-2] - 1) * 100)}
         except Exception as ex:
-            warn(f"{e['short']} 가격을 받지 못했습니다. 주식 수 계산이 빠집니다.", ex)
+            warn(f"{e['short']} 가격을 받지 못했어요. 살 주식 수는 계산하지 못해요.", ex)
             out[key] = {**{k: e[k] for k in ("code", "name", "short")}, "price": None, "date": None, "chg_pct": None}
     return out
 
 
 # ----------------------------------------------------------------------------- 종합 판단
-def decide(ci, zi, pond, fx, plan, pond_cfg, names):
+def decide(ci, zi, pond, fx, plan, pond_cfg, names, zone_at=None):
+    """zone_at(미국 날짜) → 그날의 구간 번호. 신호가 난 날의 구간으로 살 비율을 정하고 끝까지 유지한다."""
     P = plan[zi]
     fr = P["stages"]
     st = {s["id"]: s for s in pond["stages"]}
-    legs = []
-    for k in pond["new_today"]:
-        if fr[str(k)] > 0:
-            legs.append({"stage": k, "fraction": fr[str(k)], "days": st[k]["days"], "day": 1, "fired": st[k]["last_fire"]})
-    if not legs:
+    order = lambda l: (l["fired"], l["stage"])   # 먼저 난 신호부터 대기 현금을 배정한다
+    legs, ended = [], []
+    if P["deploy"] < 1 and any(v > 0 for v in fr.values()):   # 전액 투입·매수 중단 구간에서는 나눠 살 것이 없다
         for k in (1, 2, 3, 4):
             s = st[k]
-            if s["window_active"] and fr[str(k)] > 0:
-                legs.append({"stage": k, "fraction": fr[str(k)], "days": s["days"], "day": s["window_day"],
-                             "fired": s["last_fire"]})
+            if not s["last_fire"]:
+                continue
+            f = plan[zone_at(s["last_fire"]) if zone_at else zi]["stages"][str(k)]
+            if f > 0:
+                (legs if s["window_active"] else ended).append(
+                    {"stage": k, "fraction": f, "days": s["days"], "day": s["window_day"], "fired": s["last_fire"]})
+        legs.sort(key=order)
+        # 나눠 사는 도중에 온 나중 신호가 먼저 끝난 경우(3차 5일 중에 4차를 하루에 산 때 등): 하루 몫을 구하는 데 필요하다
+        ended = sorted((l for l in ended if legs and order(l) > order(legs[0])), key=order)
+    new = [l for l in legs if l["day"] == 1]
     spent = [{"stage": k, "fired": st[k]["last_fire"], "fraction": fr[str(k)]}
              for k in (1, 2, 3, 4) if not st[k]["armed"] and st[k]["last_fire"]]
 
-    # 다음 신호 (가장 가까운 것)
+    # 다음 신호: 켜져 있는 1~3차 가운데 지금 가격에서 가장 가까운 선. 없으면 4차
     nxt = None
     if all(v == 0 for v in fr.values()):
         nxt = {"stage": None, "text": f"{names[zi]} 구간에서는 웅덩이 신호가 와도 사지 않습니다", "dist_pct": None}
     else:
-        for k in (1, 2, 3):
-            s = st[k]
-            if s["armed"] and not s["cond_now"]:
-                nxt = {"stage": k, "text": f"{k}차: 나스닥100이 {s['line']}({s['line_value']:,.0f})까지 내려오면",
-                       "dist_pct": rnd(-abs(s["dist_pct"]), 1)}
-                break
-        if nxt is None and st[4]["armed"]:
+        ready = [st[k] for k in (1, 2, 3) if st[k]["armed"] and not st[k]["cond_now"] and fr[str(k)] > 0]
+        if ready:
+            s = max(ready, key=lambda q: q["line_value"])
+            nxt = {"stage": s["id"], "text": f"{s['id']}차: 나스닥100이 {s['line']}({s['line_value']:,.0f})까지 내려오면",
+                   "line": s["line"], "level": s["line_value"], "dist_pct": s["to_line_pct"]}
+        elif st[4]["armed"] and not st[4]["cond_now"] and fr["4"] > 0:
             nxt = {"stage": 4, "text": (f"4차: RSI가 {pond_cfg['rsi_buy']} 아래로 내려가면 (현재 {st[4]['rsi']})"
                                         if st[4]["below_ma"] else
                                         f"4차: {st[3]['line']} 아래에서 RSI가 {pond_cfg['rsi_buy']} 미만이면"),
                    "dist_pct": None}
 
-    if legs and pond["new_today"]:
-        ks = "·".join(f"{l['stage']}차" for l in legs)
+    if new:
+        ks = "·".join(f"{l['stage']}차" for l in new)
         state, head = "NEW", f"새 매수 신호: 웅덩이 {ks}"
     elif legs:
         ks = " · ".join(f"{l['stage']}차 {l['day']}/{l['days']}일차" for l in legs)
@@ -425,11 +477,11 @@ def decide(ci, zi, pond, fx, plan, pond_cfg, names):
     reasons = [
         {"k": "준수지수", "v": f"{ci['value']}% · {ci['zone_label']}"},
         {"k": "웅덩이", "v": (f"{pond['depth']}차 구간" if pond["depth"] else "신호 없음") +
-                           f" · 나스닥100 고점 대비 {pond['from_high_pct']}%"},
+                           f" · 나스닥100 고점 대비 {pond['from_high_pct']}%".replace("-", "−")},
         {"k": "환율", "v": f"{fx['usdkrw']:,.0f}원 · TIGER {fx['split']['tiger']} : KODEX(H) {fx['split']['kodex']}"},
     ]
     return {"state": state, "headline": head, "zone": zi, "zone_label": names[zi],
-            "legs": legs, "spent": spent, "next": nxt,
+            "legs": legs, "ended": ended, "spent": spent, "next": nxt,
             "dca": {"mode": P["dca"], "text": dca_text}, "deploy": P["deploy"],
             "review_holdings": bool(P.get("review_holdings")), "split": fx["split"], "reasons": reasons}
 
@@ -454,13 +506,6 @@ def schedule_utc():
         return []
 
 
-def next_kr_day(us_date):
-    d = pd.Timestamp(us_date) + pd.Timedelta(days=1)
-    while d.weekday() >= 5:
-        d += pd.Timedelta(days=1)
-    return d
-
-
 # ----------------------------------------------------------------------------- main
 def main():
     S = json.load(open(SETTINGS, encoding="utf-8"))
@@ -471,7 +516,7 @@ def main():
         ndx = yahoo(S["pond"]["index"], "3y")
         ndx_src = "Yahoo Finance"
     except Exception as e:
-        warn("^NDX: Yahoo에서 받지 못해 FRED NASDAQ100 값을 썼습니다.", e)
+        warn("나스닥100 값을 Yahoo에서 받지 못해 FRED 값을 썼어요.", e)
         ndx = fred("NASDAQ100").to_frame("close")
         ndx_src = "FRED NASDAQ100"
     fx, fx_src = close_series("KRW=X", "5y", "DEXKOUS")
@@ -494,14 +539,16 @@ def main():
     if not rates_ok and fxo["carry"] is None:
         fxo["carry"] = previous_carry()
     etf = etf_prices()
-    dec = decide(ci, zi, pond, fxo, S["plan"], S["pond"], names)
+    ci_on = ci.pop("at")
+    dec = decide(ci, zi, pond, fxo, S["plan"], S["pond"], names, lambda d: ci_zone(ci_on(d), S["ci"]["zones"]))
 
     us_date = pond["date"]
     if ci["date"] != us_date:
-        WARN.append(f"나스닥 종합({ci['date']})과 나스닥100({us_date}) 기준일이 다릅니다.")
-    age = (pd.Timestamp.now(tz=KST).tz_localize(None).normalize() - pd.Timestamp(us_date)).days
-    if age > 4:
-        WARN.append(f"미국 지수 데이터가 {age}일 전 값입니다. 수집 지연을 확인하세요.")
+        WARN.append(f"나스닥 종합({ci['date']})과 나스닥100({us_date})의 기준일이 달라요.")
+    # 미국 평일로 센다: 휴일 하루와 아직 안 끝난 오늘 장까지는 정상(2일)
+    behind = int(np.busday_count(us_date, pd.Timestamp.now(tz="America/New_York").date()))
+    if behind > 2:
+        WARN.append(f"미국 지수가 평일 기준 {behind}일 전 값이에요. 수집이 늦어지고 있는지 확인해 주세요.")
 
     now = dt.datetime.now(dt.timezone.utc)
     out = {
